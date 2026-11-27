@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <!-- Maroon Theme Palette -->
+    <color name="maroon_primary">#6E1313</color>
+    <color name="maroon_dark">#1A0404</color>
+    <color name="maroon_mid">#3A0606</color>
+    <color name="maroon_accent">#9E2A2A</color>
+    <color name="maroon_button_text">#6E1313</color>
+
+    <!-- Text Colors -->
+    <color name="text_dark">#1C1B1F</color>
+    <color name="text_hint">#79747E</color>
+    <color name="text_light">#F5F5F5</color>
+    <color name="text_muted">#D0D0D0</color>
+
+    <!-- Background overlay colors -->
+    <color name="cart_bg">#160505</color>
+    <color name="input_bg">#FAFAFA</color>
+    <color name="input_stroke">#E0E0E0</color>
+    <color name="card_bg_transparent">#20FFFFFF</color>
+</resources>

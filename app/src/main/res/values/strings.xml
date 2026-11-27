@@ -1,0 +1,53 @@
+<resources>
+    <string name="app_name">ITS Wear</string>
+
+    <!-- Navigation / Headers -->
+    <string name="header_welcome_page">Welcome page</string>
+    <string name="header_sign_in">Log In</string>
+    <string name="header_sign_up">Sign Up</string>
+    <string name="placeholder_logo">[ Logo ]</string>
+    <string name="content_desc_back">Back</string>
+
+    <!-- Welcome Screen -->
+    <string name="welcome_title">Mabuhay ug Madayaw!</string>
+    <string name="welcome_subtitle">Information Technology Society</string>
+    <string name="btn_enter_student">Enter as student</string>
+    <string name="btn_enter_guest">Enter as guest</string>
+    <string name="link_sign_in_short">Sign In</string>
+    <string name="link_sign_up_short">Sign Up</string>
+    <string name="bullet_separator">•</string>
+
+    <!-- Sign In Screen -->
+    <string name="title_sign_in">Welcome back!</string>
+    <string name="subtitle_sign_in">Sign in to your student account</string>
+    <string name="label_id_number">ID Number</string>
+    <string name="hint_id_number">Enter your ID number</string>
+    <string name="label_password">Password</string>
+    <string name="hint_password">Enter your password</string>
+    <string name="label_remember_me">Remember Me</string>
+    <string name="label_forgot_password">Forgot Password?</string>
+    <string name="btn_log_in">Log In</string>
+    <string name="link_dont_have_account">Don\'t have an account? <b>Sign Up</b></string>
+
+    <!-- Sign Up Screen -->
+    <string name="title_sign_up">Create an account</string>
+    <string name="subtitle_sign_up">Fill in your information to register</string>
+    <string name="label_full_name">Full Name</string>
+    <string name="hint_full_name">Enter full name</string>
+    <string name="label_program">Program</string>
+    <string name="hint_program">Select Program</string>
+    <string name="label_year_level">Year Level</string>
+    <string name="hint_year_level">Select Year</string>
+    <string name="label_confirm_password">Confirm Password</string>
+    <string name="hint_confirm_password">Confirm your password</string>
+    <string name="btn_create_account">Create Account</string>
+    <string name="link_already_have_account">Already have an account? <b>Log In</b></string>
+
+    <!-- Home / Dashboard -->
+    <string name="title_home_student">Student Dashboard</string>
+    <string name="title_home_guest">Guest Portal</string>
+    <string name="home_welcome_text">Welcome to Information Technology Society</string>
+    <string name="home_guest_title">Guest User</string>
+    <string name="home_guest_subtitle">Guest Mode • Access Granted</string>
+    <string name="btn_sign_out">Sign Out</string>
+</resources>
