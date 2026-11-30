@@ -11,13 +11,25 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
+import com.google.firebase.database.DataSnapshot;
+import com.google.firebase.database.DatabaseError;
+import com.google.firebase.database.DatabaseReference;
+import com.google.firebase.database.FirebaseDatabase;
+import com.google.firebase.database.ValueEventListener;
+import com.google.firebase.firestore.FirebaseFirestore;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 public class StoreActivity extends AppCompatActivity {
 
@@ -38,10 +50,19 @@ public class StoreActivity extends AppCompatActivity {
     private List<CartItem> cartItems = new ArrayList<>();
     private String currentFilter = "All Items";
 
+    private FirebaseAuth mAuth;
+    private DatabaseReference rootRef;
+    private String activeUserName;
+    private String activeStudentId;
+    private String activeYearLevel = "";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_store);
+
+        mAuth = FirebaseAuth.getInstance();
+        rootRef = FirebaseDatabase.getInstance().getReference();
 
         // Retrieve User Extras
         String userName = getIntent().getStringExtra(EXTRA_USER_NAME);
@@ -52,6 +73,9 @@ public class StoreActivity extends AppCompatActivity {
         if (studentId == null || studentId.isEmpty()) {
             studentId = "Active Student Session";
         }
+
+        activeUserName = userName;
+        activeStudentId = studentId;
 
         final boolean isGuest = userName.toLowerCase().contains("guest") || studentId.toLowerCase().contains("guest");
 
@@ -85,27 +109,24 @@ public class StoreActivity extends AppCompatActivity {
         txtReceiptGrandTotal = findViewById(R.id.txtReceiptGrandTotal);
         txtProfileOrderNo = findViewById(R.id.txtProfileOrderNo);
 
-        if (txtWelcomeBannerName != null) {
-            txtWelcomeBannerName.setText(isGuest ? "Mabuhay, Guest Crusader!" : "Mabuhay ug Madayaw, " + userName + "!");
-        }
-        if (txtCartStudentId != null) {
-            txtCartStudentId.setText(isGuest ? "Guest Session • View Only" : "Student ID / Session: " + studentId);
-        }
+        updateUserHeaderUI(isGuest);
+
         if (txtCartPerk != null && isGuest) {
             txtCartPerk.setText("⚠️ Guest Mode: Sign in to place orders & claim discount");
             txtCartPerk.setTextColor(0xFFFF7777);
         }
-        if (txtProfileStudentId != null) {
-            txtProfileStudentId.setText(isGuest ? "Guest Access" : "ID: " + studentId);
-        }
-        if (txtProfileInitials != null && !userName.isEmpty()) {
-            txtProfileInitials.setText(isGuest ? "GT" : userName.substring(0, Math.min(2, userName.length())).toUpperCase());
+
+        // Load saved student profile & latest order from Realtime Database
+        if (!isGuest) {
+            loadStudentProfileFromFirebase();
+            loadLatestOrderFromFirebase();
         }
 
         // Exit / Sign Out Button
         View btnExit = findViewById(R.id.btnSignOutTop);
         if (btnExit != null) {
             btnExit.setOnClickListener(v -> {
+                mAuth.signOut();
                 Intent intent = new Intent(StoreActivity.this, MainActivity.class);
                 intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(intent);
@@ -162,19 +183,17 @@ public class StoreActivity extends AppCompatActivity {
 
         View btnSaveReceipt = findViewById(R.id.btnSaveReceipt);
         if (btnSaveReceipt != null) {
-            btnSaveReceipt.setOnClickListener(v -> 
-                Toast.makeText(this, "Receipt saved to your device downloads!", Toast.LENGTH_SHORT).show()
+            btnSaveReceipt.setOnClickListener(v ->
+                    Toast.makeText(this, "Receipt saved to your device downloads!", Toast.LENGTH_SHORT).show()
             );
         }
 
-        // Checkout Button -> Generates Receipt for Student, Restricts Guest
+        // Checkout Button -> Generates Receipt & Saves Order to Realtime Database & Cloud Firestore
         Button btnCheckout = findViewById(R.id.btnCheckout);
         if (btnCheckout != null && isGuest) {
             btnCheckout.setText("🔒 Sign In Required to Place Order");
         }
 
-        final String finalUserName = userName;
-        final String finalStudentId = studentId;
         findViewById(R.id.btnCheckout).setOnClickListener(v -> {
             if (isGuest) {
                 new androidx.appcompat.app.AlertDialog.Builder(this)
@@ -191,64 +210,275 @@ public class StoreActivity extends AppCompatActivity {
             } else if (cartItems.isEmpty()) {
                 Toast.makeText(this, "Your cart is empty!", Toast.LENGTH_SHORT).show();
             } else {
-                generateReceiptAndShow(finalUserName, finalStudentId);
+                generateReceiptAndSaveOrder();
             }
         });
 
-        loadSampleProducts();
+        loadProductsFromFirebase();
         applyFilter("All Items");
     }
 
-    private void generateReceiptAndShow(String name, String id) {
+    private void updateUserHeaderUI(boolean isGuest) {
+        if (txtWelcomeBannerName != null) {
+            txtWelcomeBannerName.setText(isGuest ? "Mabuhay, Guest Crusader!" : "Mabuhay ug Madayaw, " + activeUserName + "!");
+        }
+        if (txtCartStudentId != null) {
+            txtCartStudentId.setText(isGuest ? "Guest Session • View Only" : "Student ID / Session: " + activeStudentId);
+        }
+        if (txtProfileStudentId != null) {
+            if (isGuest) {
+                txtProfileStudentId.setText("Guest Access");
+            } else if (!activeYearLevel.isEmpty()) {
+                txtProfileStudentId.setText("ID: " + activeStudentId + " • " + activeYearLevel);
+            } else {
+                txtProfileStudentId.setText("ID: " + activeStudentId);
+            }
+        }
+        if (txtProfileInitials != null && !activeUserName.isEmpty()) {
+            txtProfileInitials.setText(isGuest ? "GT" : activeUserName.substring(0, Math.min(2, activeUserName.length())).toUpperCase());
+        }
+    }
+
+    private void loadStudentProfileFromFirebase() {
+        FirebaseUser currentUser = mAuth.getCurrentUser();
+        if (currentUser == null) return;
+
+        rootRef.child("users").child(currentUser.getUid())
+                .addListenerForSingleValueEvent(new ValueEventListener() {
+                    @Override
+                    public void onDataChange(@NonNull DataSnapshot snapshot) {
+                        if (snapshot.exists()) {
+                            String dbName = snapshot.child("fullName").getValue(String.class);
+                            String dbStudentId = snapshot.child("studentId").getValue(String.class);
+                            String dbYearLevel = snapshot.child("yearLevel").getValue(String.class);
+
+                            if (dbName != null && !dbName.isEmpty()) activeUserName = dbName;
+                            if (dbStudentId != null && !dbStudentId.isEmpty()) activeStudentId = dbStudentId;
+                            if (dbYearLevel != null && !dbYearLevel.isEmpty()) activeYearLevel = dbYearLevel;
+
+                            updateUserHeaderUI(false);
+                        }
+                    }
+
+                    @Override
+                    public void onCancelled(@NonNull DatabaseError error) {
+                        // Keep intent fallback values if offline
+                    }
+                });
+    }
+
+    private void loadProductsFromFirebase() {
+        DatabaseReference productsRef = rootRef.child("products");
+        productsRef.addValueEventListener(new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                if (!snapshot.exists()) {
+                    seedInitialProductsToFirebase(productsRef);
+                    return;
+                }
+
+                productList.clear();
+                for (DataSnapshot child : snapshot.getChildren()) {
+                    Product product = child.getValue(Product.class);
+                    if (product != null) {
+                        productList.add(product);
+                    }
+                }
+                populateCatalogUI();
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {
+                Toast.makeText(StoreActivity.this, "Failed to load products: " + error.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void seedInitialProductsToFirebase(DatabaseReference productsRef) {
+        Map<String, Object> initialProducts = new HashMap<>();
+
+        initialProducts.put("prod_1", new Product(
+                "BSIT Graphic Tee — Obsidian Black",
+                380.00,
+                "Bachelor of Science in Information Technology oversized tee in black.",
+                "Org Shirts",
+                "shirt_it_black"
+        ));
+        initialProducts.put("prod_2", new Product(
+                "BSIT Graphic Tee — Crimson Red",
+                380.00,
+                "Bachelor of Science in Information Technology oversized tee in crimson.",
+                "Org Shirts",
+                "shirt_it_crimson"
+        ));
+        initialProducts.put("prod_3", new Product(
+                "BSIT Graphic Tee — Pure White",
+                380.00,
+                "Bachelor of Science in Information Technology oversized tee in white.",
+                "Org Shirts",
+                "shirt_it_white"
+        ));
+        initialProducts.put("prod_4", new Product(
+                "ITS Pin",
+                75.0,
+                "Official HCDC IT Pin.",
+                "Org Merch",
+                "its_hcdc_logo"
+        ));
+
+        productsRef.setValue(initialProducts);
+    }
+
+    private int resolveProductDrawable(Product product) {
+        if (product.getDrawableName() != null && !product.getDrawableName().isEmpty()) {
+            int resId = getResources().getIdentifier(product.getDrawableName(), "drawable", getPackageName());
+            if (resId != 0) return resId;
+        }
+        return product.getDrawableResId();
+    }
+
+    private void generateReceiptAndSaveOrder() {
         String orderNo = "ITS-2026-" + (1000 + (int) (Math.random() * 9000));
         String dateStr = new SimpleDateFormat("MMM dd, yyyy • hh:mm a", Locale.getDefault()).format(new Date());
 
         if (txtReceiptOrderNo != null) txtReceiptOrderNo.setText("Order No: #" + orderNo);
         if (txtReceiptDate != null) txtReceiptDate.setText("Date: " + dateStr);
-        if (txtReceiptBuyer != null) txtReceiptBuyer.setText("Buyer: " + name);
-        if (txtReceiptStudentId != null) txtReceiptStudentId.setText("Student ID: " + id);
+        if (txtReceiptBuyer != null) txtReceiptBuyer.setText("Buyer: " + activeUserName);
+        if (txtReceiptStudentId != null) txtReceiptStudentId.setText("Student ID: " + activeStudentId);
         if (txtProfileOrderNo != null) txtProfileOrderNo.setText("Order #" + orderNo);
 
+        double subtotal = 0.0;
+        Map<String, Object> orderItemsMap = new HashMap<>();
         if (receiptItemsListLayout != null) {
             receiptItemsListLayout.removeAllViews();
-            double subtotal = 0.0;
-
-            for (CartItem item : cartItems) {
-                double itemSub = item.getProduct().getPrice() * item.getQuantity();
-                subtotal += itemSub;
-
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setPadding(0, 6, 0, 6);
-
-                TextView tvItem = new TextView(this);
-                tvItem.setText(item.getQuantity() + "x  " + item.getProduct().getName() + " (" + item.getSelectedSize() + ")");
-                tvItem.setTextColor(0xFFFFFFFF);
-                tvItem.setTextSize(12);
-                tvItem.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-                TextView tvPrice = new TextView(this);
-                tvPrice.setText("₱" + String.format(Locale.US, "%.2f", itemSub));
-                tvPrice.setTextColor(0xFFBA9C9C);
-                tvPrice.setTextSize(12);
-
-                row.addView(tvItem);
-                row.addView(tvPrice);
-                receiptItemsListLayout.addView(row);
-            }
-
-            double discount = subtotal * 0.05; // 5% student perk
-            double grandTotal = subtotal - discount;
-
-            if (txtReceiptSubtotal != null) txtReceiptSubtotal.setText("₱" + String.format(Locale.US, "%.2f", subtotal));
-            if (txtReceiptDiscount != null) txtReceiptDiscount.setText("-₱" + String.format(Locale.US, "%.2f", discount));
-            if (txtReceiptGrandTotal != null) txtReceiptGrandTotal.setText("₱" + String.format(Locale.US, "%.2f", grandTotal));
         }
+
+        for (CartItem item : cartItems) {
+            double itemSub = item.getProduct().getPrice() * item.getQuantity();
+            subtotal += itemSub;
+
+            // Build item map for Firebase Realtime Database & Cloud Firestore
+            Map<String, Object> itemMap = new HashMap<>();
+            itemMap.put("productName", item.getProduct().getName());
+            itemMap.put("size", item.getSelectedSize());
+            itemMap.put("quantity", item.getQuantity());
+            itemMap.put("unitPrice", item.getProduct().getPrice());
+            itemMap.put("subtotal", itemSub);
+            orderItemsMap.put("item_" + orderItemsMap.size(), itemMap);
+
+            if (receiptItemsListLayout != null) {
+                addReceiptRowView(item.getQuantity() + "x  " + item.getProduct().getName() + " (" + item.getSelectedSize() + ")", itemSub);
+            }
+        }
+
+        double discount = subtotal * 0.05; // 5% student perk
+        double grandTotal = subtotal - discount;
+
+        if (txtReceiptSubtotal != null) txtReceiptSubtotal.setText("₱" + String.format(Locale.US, "%.2f", subtotal));
+        if (txtReceiptDiscount != null) txtReceiptDiscount.setText("-₱" + String.format(Locale.US, "%.2f", discount));
+        if (txtReceiptGrandTotal != null) txtReceiptGrandTotal.setText("₱" + String.format(Locale.US, "%.2f", grandTotal));
+
+        // Build Order Payload
+        FirebaseUser currentUser = mAuth.getCurrentUser();
+        Map<String, Object> orderData = new HashMap<>();
+        orderData.put("orderNo", orderNo);
+        orderData.put("uid", currentUser != null ? currentUser.getUid() : "");
+        orderData.put("studentId", activeStudentId);
+        orderData.put("buyerName", activeUserName);
+        orderData.put("yearLevel", activeYearLevel);
+        orderData.put("date", dateStr);
+        orderData.put("subtotal", subtotal);
+        orderData.put("discount", discount);
+        orderData.put("grandTotal", grandTotal);
+        orderData.put("status", "Pending Claim");
+        orderData.put("items", orderItemsMap);
+
+        // 1. Mirror Order to Cloud Firestore ("orders" collection)
+        FirebaseFirestore.getInstance()
+                .collection("orders")
+                .document(orderNo)
+                .set(orderData);
+
+        // 2. Save Order to Realtime Database ("orders" node)
+        rootRef.child("orders").child(orderNo).setValue(orderData)
+                .addOnFailureListener(e -> Toast.makeText(this, "Cloud sync warning: " + e.getMessage(), Toast.LENGTH_LONG).show());
 
         cartItems.clear();
         updateCartUI();
         switchScreen(screenReceipt);
-        Toast.makeText(this, "Order Placed! Digital Receipt Generated.", Toast.LENGTH_LONG).show();
+        Toast.makeText(this, "Order Placed & Saved to Cloud!", Toast.LENGTH_LONG).show();
+    }
+
+    private void loadLatestOrderFromFirebase() {
+        FirebaseUser currentUser = mAuth.getCurrentUser();
+        if (currentUser == null) return;
+
+        rootRef.child("orders").orderByChild("uid").equalTo(currentUser.getUid())
+                .limitToLast(1)
+                .addValueEventListener(new ValueEventListener() {
+                    @Override
+                    public void onDataChange(@NonNull DataSnapshot snapshot) {
+                        for (DataSnapshot orderSnap : snapshot.getChildren()) {
+                            String orderNo = orderSnap.child("orderNo").getValue(String.class);
+                            String dateStr = orderSnap.child("date").getValue(String.class);
+                            String buyer = orderSnap.child("buyerName").getValue(String.class);
+                            String sId = orderSnap.child("studentId").getValue(String.class);
+                            Double subtotal = orderSnap.child("subtotal").getValue(Double.class);
+                            Double discount = orderSnap.child("discount").getValue(Double.class);
+                            Double grandTotal = orderSnap.child("grandTotal").getValue(Double.class);
+
+                            if (orderNo != null) {
+                                if (txtProfileOrderNo != null) txtProfileOrderNo.setText("Order #" + orderNo);
+                                if (txtReceiptOrderNo != null) txtReceiptOrderNo.setText("Order No: #" + orderNo);
+                            }
+                            if (dateStr != null && txtReceiptDate != null) txtReceiptDate.setText("Date: " + dateStr);
+                            if (buyer != null && txtReceiptBuyer != null) txtReceiptBuyer.setText("Buyer: " + buyer);
+                            if (sId != null && txtReceiptStudentId != null) txtReceiptStudentId.setText("Student ID: " + sId);
+                            if (subtotal != null && txtReceiptSubtotal != null) txtReceiptSubtotal.setText("₱" + String.format(Locale.US, "%.2f", subtotal));
+                            if (discount != null && txtReceiptDiscount != null) txtReceiptDiscount.setText("-₱" + String.format(Locale.US, "%.2f", discount));
+                            if (grandTotal != null && txtReceiptGrandTotal != null) txtReceiptGrandTotal.setText("₱" + String.format(Locale.US, "%.2f", grandTotal));
+
+                            if (receiptItemsListLayout != null && orderSnap.child("items").exists()) {
+                                receiptItemsListLayout.removeAllViews();
+                                for (DataSnapshot itemSnap : orderSnap.child("items").getChildren()) {
+                                    Long qty = itemSnap.child("quantity").getValue(Long.class);
+                                    String pName = itemSnap.child("productName").getValue(String.class);
+                                    String size = itemSnap.child("size").getValue(String.class);
+                                    Double itemSub = itemSnap.child("subtotal").getValue(Double.class);
+
+                                    if (qty != null && pName != null && itemSub != null) {
+                                        addReceiptRowView(qty + "x  " + pName + " (" + (size != null ? size : "M") + ")", itemSub);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void onCancelled(@NonNull DatabaseError error) {
+                    }
+                });
+    }
+
+    private void addReceiptRowView(String label, double itemSub) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, 6, 0, 6);
+
+        TextView tvItem = new TextView(this);
+        tvItem.setText(label);
+        tvItem.setTextColor(0xFFFFFFFF);
+        tvItem.setTextSize(12);
+        tvItem.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvPrice = new TextView(this);
+        tvPrice.setText("₱" + String.format(Locale.US, "%.2f", itemSub));
+        tvPrice.setTextColor(0xFFBA9C9C);
+        tvPrice.setTextSize(12);
+
+        row.addView(tvItem);
+        row.addView(tvPrice);
+        receiptItemsListLayout.addView(row);
     }
 
     private void applyFilter(String filter) {
@@ -272,40 +502,6 @@ public class StoreActivity extends AppCompatActivity {
         screenProfile.setVisibility(View.GONE);
         if (screenReceipt != null) screenReceipt.setVisibility(View.GONE);
         targetScreen.setVisibility(View.VISIBLE);
-    }
-
-    private void loadSampleProducts() {
-        // 3 Shirts under "Org Shirts"
-        productList.add(new Product(
-                "BSIT Graphic Tee — Obsidian Black",
-                380.00,
-                "Bachelor of Science in Information Technology oversized tee in black.",
-                "Org Shirts",
-                R.drawable.shirt_it_black
-        ));
-        productList.add(new Product(
-                "BSIT Graphic Tee — Crimson Red",
-                380.00,
-                "Bachelor of Science in Information Technology oversized tee in crimson.",
-                "Org Shirts",
-                R.drawable.shirt_it_crimson
-        ));
-        productList.add(new Product(
-                "BSIT Graphic Tee — Pure White",
-                380.00,
-                "Bachelor of Science in Information Technology oversized tee in white.",
-                "Org Shirts",
-                R.drawable.shirt_it_white
-        ));
-
-        // Org Merch item
-        productList.add(new Product(
-                "ITS Pin",
-                75.0,
-                "Official HCDC IT Pin.",
-                "Org Merch",
-                R.drawable.its_hcdc_logo
-        ));
     }
 
     private void populateCatalogUI() {
@@ -353,9 +549,10 @@ public class StoreActivity extends AppCompatActivity {
             tvDesc.setTextSize(12);
             tvDesc.setPadding(0, 4, 0, 8);
 
-            if (product.getDrawableResId() != 0) {
+            int resolvedDrawable = resolveProductDrawable(product);
+            if (resolvedDrawable != 0) {
                 ImageView imgShirt = new ImageView(this);
-                imgShirt.setImageResource(product.getDrawableResId());
+                imgShirt.setImageResource(resolvedDrawable);
                 imgShirt.setAdjustViewBounds(true);
                 LinearLayout.LayoutParams imgParams = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -467,6 +664,7 @@ public class StoreActivity extends AppCompatActivity {
         }
 
         for (int i = 0; i < cartItems.size(); i++) {
+            final int index = i;
             final CartItem item = cartItems.get(i);
 
             LinearLayout itemBox = new LinearLayout(this);
@@ -513,14 +711,22 @@ public class StoreActivity extends AppCompatActivity {
             btnMinus.setLayoutParams(new LinearLayout.LayoutParams(64, 64));
             btnMinus.setClickable(true);
             btnMinus.setFocusable(true);
+            btnMinus.setOnClickListener(v -> {
+                if (item.getQuantity() > 1) {
+                    item.setQuantity(item.getQuantity() - 1);
+                } else {
+                    cartItems.remove(index);
+                }
+                updateCartUI();
+            });
 
             TextView tvQty = new TextView(this);
             tvQty.setText(String.valueOf(item.getQuantity()));
             tvQty.setTextColor(0xFFFFFFFF);
             tvQty.setTextSize(14);
             tvQty.setTypeface(null, android.graphics.Typeface.BOLD);
-            tvQty.setPadding(20, 0, 20, 0);
             tvQty.setGravity(Gravity.CENTER);
+            tvQty.setPadding(24, 0, 24, 0);
 
             TextView btnPlus = new TextView(this);
             btnPlus.setText("+");
@@ -532,16 +738,6 @@ public class StoreActivity extends AppCompatActivity {
             btnPlus.setLayoutParams(new LinearLayout.LayoutParams(64, 64));
             btnPlus.setClickable(true);
             btnPlus.setFocusable(true);
-
-            btnMinus.setOnClickListener(v -> {
-                if (item.getQuantity() > 1) {
-                    item.setQuantity(item.getQuantity() - 1);
-                } else {
-                    cartItems.remove(item);
-                }
-                updateCartUI();
-            });
-
             btnPlus.setOnClickListener(v -> {
                 item.setQuantity(item.getQuantity() + 1);
                 updateCartUI();

@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "343492089078",
+    "firebase_url": "https://itswear-17d59-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "itswear-17d59",
+    "storage_bucket": "itswear-17d59.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:343492089078:android:eacacbae3283445883c8d7",
+        "android_client_info": {
+          "package_name": "com.example.itswear"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCiul6BGwpTKRkzVVIbYWkI3k6kDt4U8dA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

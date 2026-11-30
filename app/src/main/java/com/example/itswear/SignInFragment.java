@@ -1,25 +1,27 @@
 package com.example.itswear;
-
-import android.content.Intent;
 import android.os.Bundle;
-import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.firebase.auth.FirebaseAuth;
+
 public class SignInFragment extends Fragment {
 
-    private EditText etIdNumber;
-    private EditText etPassword;
+    private FirebaseAuth mAuth;
 
-    public SignInFragment() {
-        // Required empty public constructor
+    // Converts numeric Student ID (e.g., 59812345) into a valid email format for Firebase
+    private String toFirebaseEmail(String studentId) {
+        return studentId.trim() + "@itswear.hcdc.edu.ph";
     }
 
     @Nullable
@@ -32,68 +34,77 @@ public class SignInFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
-        etIdNumber = view.findViewById(R.id.et_id_number);
-        etPassword = view.findViewById(R.id.et_password);
+        // Initialize Firebase Auth
+        mAuth = FirebaseAuth.getInstance();
 
-        // Back button configuration
-        View btnBack = view.findViewById(R.id.btn_back);
-        if (btnBack != null) {
-            if (getParentFragmentManager().getBackStackEntryCount() > 0) {
-                btnBack.setVisibility(View.VISIBLE);
-                btnBack.setOnClickListener(v -> getParentFragmentManager().popBackStack());
-            } else {
-                btnBack.setVisibility(View.GONE);
+        TextInputEditText etIdNumber = view.findViewById(R.id.et_id_number);
+        TextInputEditText etPassword = view.findViewById(R.id.et_password);
+        MaterialButton btnLogIn = view.findViewById(R.id.btn_log_in);
+        MaterialButton btnEnterGuest = view.findViewById(R.id.btn_enter_guest);
+        TextView tvLinkSignUp = view.findViewById(R.id.tv_link_sign_up);
+        ImageButton btnBack = view.findViewById(R.id.btn_back);
+
+        // 1. Log In with Student ID Number + Password
+        btnLogIn.setOnClickListener(v -> {
+            String studentId = etIdNumber.getText() != null ? etIdNumber.getText().toString().trim() : "";
+            String password = etPassword.getText() != null ? etPassword.getText().toString().trim() : "";
+
+            if (studentId.isEmpty()) {
+                etIdNumber.setError("Enter your Student ID Number");
+                return;
             }
-        }
-
-        // Log In button -> Opens Store Activity
-        view.findViewById(R.id.btn_log_in).setOnClickListener(v -> {
-            String idNumber = etIdNumber.getText().toString().trim();
-            String password = etPassword.getText().toString().trim();
-
-            if (TextUtils.isEmpty(idNumber)) {
-                etIdNumber.setError("Please enter your ID Number");
-                etIdNumber.requestFocus();
+            if (password.isEmpty()) {
+                etPassword.setError("Enter your password");
                 return;
             }
 
-            if (TextUtils.isEmpty(password)) {
-                etPassword.setError("Please enter your Password");
-                etPassword.requestFocus();
-                return;
-            }
+            btnLogIn.setEnabled(false);
+            String mappedEmail = toFirebaseEmail(studentId);
 
-            Toast.makeText(getContext(), "Logged in successfully!", Toast.LENGTH_SHORT).show();
-            Intent intent = new Intent(getActivity(), StoreActivity.class);
-            intent.putExtra(StoreActivity.EXTRA_USER_NAME, "Student " + idNumber);
-            intent.putExtra(StoreActivity.EXTRA_STUDENT_ID, idNumber);
-            startActivity(intent);
-            if (getActivity() != null) {
-                getActivity().finish();
-            }
+            mAuth.signInWithEmailAndPassword(mappedEmail, password)
+                    .addOnCompleteListener(requireActivity(), task -> {
+                        btnLogIn.setEnabled(true);
+                        if (task.isSuccessful()) {
+                            Toast.makeText(requireContext(), "Welcome back, " + studentId + "!", Toast.LENGTH_SHORT).show();
+                            navigateToHome();
+                        } else {
+                            String errorMsg = task.getException() != null ? task.getException().getLocalizedMessage() : "Authentication failed";
+                            Toast.makeText(requireContext(), "Sign in failed: " + errorMsg, Toast.LENGTH_LONG).show();
+                        }
+                    });
         });
 
-        // Enter as Guest button -> Opens Store Activity as Guest
-        View btnGuest = view.findViewById(R.id.btn_enter_guest);
-        if (btnGuest != null) {
-            btnGuest.setOnClickListener(v -> {
-                Intent intent = new Intent(getActivity(), StoreActivity.class);
-                intent.putExtra(StoreActivity.EXTRA_USER_NAME, "Guest Crusader");
-                intent.putExtra(StoreActivity.EXTRA_STUDENT_ID, "Guest Session");
-                startActivity(intent);
-            });
-        }
-
-        // Nav to Sign Up
-        view.findViewById(R.id.tv_link_sign_up).setOnClickListener(v -> {
-            if (getActivity() instanceof MainActivity) {
-                ((MainActivity) getActivity()).navigateToFragment(new SignUpFragment(), true);
-            }
+        // 2. Guest Access (Requires Anonymous Auth enabled in Firebase Console)
+        btnEnterGuest.setOnClickListener(v -> {
+            btnEnterGuest.setEnabled(false);
+            mAuth.signInAnonymously()
+                    .addOnCompleteListener(requireActivity(), task -> {
+                        btnEnterGuest.setEnabled(true);
+                        if (task.isSuccessful()) {
+                            navigateToHome();
+                        } else {
+                            Toast.makeText(requireContext(), "Guest login failed", Toast.LENGTH_SHORT).show();
+                        }
+                    });
         });
 
-        // Forgot password click listener
-        view.findViewById(R.id.tv_forgot_password).setOnClickListener(v -> 
-            Toast.makeText(getContext(), "Password reset instructions sent", Toast.LENGTH_SHORT).show()
-        );
+        // 3. Go to Sign Up screen
+        tvLinkSignUp.setOnClickListener(v -> {
+            // Change SignUpFragment to your actual Sign Up fragment class name if different
+            getParentFragmentManager().beginTransaction()
+                    .replace(R.id.fragment_container, new SignUpFragment())
+                    .addToBackStack(null)
+                    .commit();
+        });
+
+        // 4. Back button
+        btnBack.setOnClickListener(v -> getParentFragmentManager().popBackStack());
+    }
+
+    private void navigateToHome() {
+        // Change HomeFragment to your main catalog/store fragment class name if different
+        getParentFragmentManager().beginTransaction()
+                .replace(R.id.fragment_container, new HomeFragment())
+                .commit();
     }
 }
